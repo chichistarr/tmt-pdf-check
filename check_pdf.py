@@ -98,9 +98,11 @@ def evaluate(pdf, plan):
 def format_report(results, total_pages):
     if not results:
         return "I could not find any changes in the brief to check."
-    overall = round(sum(r["trust"] for r in results) / len(results))
-    lines = ["*File check against the brief* (%d pages in the file)" % total_pages,
-             "*Overall trust: %d%%.* Items to look at first are listed first." % overall]
+        overall = round(sum(r["trust"] for r in results) / len(results))
+    visual_only = all(r["kind"] == "visual" for r in results)
+    overall_line = ("*Overall:* nothing here can be confirmed automatically, so please check these by eye." if visual_only
+                    else "*Overall trust: %d%%.* Items to look at first are listed first." % overall)
+    lines = ["*File check against the brief* (%d pages in the file)" % total_pages, overall_line]
     for r in sorted(results, key=lambda r: r["trust"]):
         flag = ":red_circle:" if r["trust"] < 50 else (":large_yellow_circle:" if r["trust"] < 85 else ":large_green_circle:")
         label = ("Page %d" % r["page"]) if r["page"] else "Whole book"
