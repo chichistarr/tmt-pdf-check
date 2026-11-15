@@ -14,7 +14,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y poppler-utils tesseract-ocr
-          pip install pytesseract pillow requests
+          pip install pytesseract pillow requests numpy "opencv-python-headless<4.11"
       - name: Run the check
         env:
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
