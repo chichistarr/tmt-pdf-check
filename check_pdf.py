@@ -41,14 +41,42 @@ def page_count(pdf):
     out = subprocess.run(["pdfinfo", pdf], capture_output=True, text=True).stdout
     return int(re.search(r"Pages:\s+(\d+)", out).group(1))
 
+def to_page(v):
+    try:
+        n = int(v)
+        return n if n > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+def find_best(pdf, exp, total, tmp, skip=None):
+    best = (0, None)
+    for p in range(1, total + 1):
+        if p == skip:
+            continue
+        s = coverage(exp, words(page_text(pdf, p, tmp)))
+        if s > best[0]:
+            best = (s, p)
+        if s >= 0.9:
+            break
+    return best
+
 def evaluate(pdf, plan):
-    """plan = {"text_changes":[{"page":47,"text":"..."}], "visual_changes":[{"page":5,"what":"eyes blue"}]}"""
+    """plan = {"text_changes":[{"page":47 or null,"text":"..."}], "visual_changes":[{"page":5 or null,"what":"eyes blue"}]}"""
     results = []
     total = page_count(pdf)
     with tempfile.TemporaryDirectory() as tmp:
         for c in plan.get("text_changes", []):
-            pg = int(c["page"]); exp = words(c["text"])
-            if pg < 1 or pg > total:
+            pg = to_page(c.get("page")); exp = words(c["text"])
+            if pg is None:
+                best = find_best(pdf, exp, total, tmp)
+                if best[0] >= 0.85:
+                    results.append({"kind": "text", "page": None, "trust": round(best[0] * 100),
+                                    "status": "The new text is on page %d (%d%% match). The brief did not name a page, so please confirm that is the right one." % (best[1], round(best[0] * 100))})
+                else:
+                    results.append({"kind": "text", "page": None, "trust": 5,
+                                    "status": "NOT found anywhere in the book (best match %d%%). The change looks missing." % round(best[0] * 100)})
+                continue
+            if pg > total:
                 results.append({"kind": "text", "page": pg, "trust": 0, "status": "Page number is outside the file (%d pages)." % total}); continue
             here = coverage(exp, words(page_text(pdf, pg, tmp)))
             if here >= 0.85:
@@ -56,30 +84,27 @@ def evaluate(pdf, plan):
             elif here >= 0.5:
                 results.append({"kind": "text", "page": pg, "trust": round(here * 100), "status": "Partly there (%d%% match). Please check the wording." % round(here * 100)})
             else:
-                best = (0, None)
-                for p in range(1, total + 1):
-                    if p == pg: continue
-                    s = coverage(exp, words(page_text(pdf, p, tmp)))
-                    if s > best[0]: best = (s, p)
-                    if s >= 0.9: break
+                best = find_best(pdf, exp, total, tmp, skip=pg)
                 if best[0] >= 0.85:
                     results.append({"kind": "text", "page": pg, "trust": 10, "status": "NOT on this page (%d%% match). The new text is on page %d (%d%%). Check which page was meant." % (round(here * 100), best[1], round(best[0] * 100))})
                 else:
                     results.append({"kind": "text", "page": pg, "trust": 5, "status": "NOT found (%d%% on this page, best %d%% elsewhere). The change looks missing." % (round(here * 100), round(best[0] * 100))})
         for v in plan.get("visual_changes", []):
-            results.append({"kind": "visual", "page": int(v["page"]), "trust": 50,
-                            "status": "Cannot be confirmed automatically (%s). Please look at this page." % v.get("what", "visual change")})
+            pg = to_page(v.get("page")); what = v.get("what", "visual change")
+            results.append({"kind": "visual", "page": pg, "trust": 50,
+                            "status": "Cannot be confirmed automatically (%s). %s" % (what, "Please look at this page." if pg else "It applies to the whole book, so please spot-check several pages.")})
     return results
 
 def format_report(results, total_pages):
     if not results:
-        return "I could not find any page-specific changes in the brief to check."
+        return "I could not find any changes in the brief to check."
     overall = round(sum(r["trust"] for r in results) / len(results))
     lines = ["*File check against the brief* (%d pages in the file)" % total_pages,
-             "*Overall trust: %d%%.* Pages to look at first are listed first." % overall]
+             "*Overall trust: %d%%.* Items to look at first are listed first." % overall]
     for r in sorted(results, key=lambda r: r["trust"]):
         flag = ":red_circle:" if r["trust"] < 50 else (":large_yellow_circle:" if r["trust"] < 85 else ":large_green_circle:")
-        lines.append("%s Page %d, trust %d%%: %s" % (flag, r["page"], r["trust"], r["status"]))
+        label = ("Page %d" % r["page"]) if r["page"] else "Whole book"
+        lines.append("%s %s, trust %d%%: %s" % (flag, label, r["trust"], r["status"]))
     lines.append("")
     lines.append("_Text is read from the page image, so small misreads are possible. Visual changes such as eye or hair color are never confirmed automatically._")
     lines.append("*Before SFA:* get Chichi's and the CS on shift's OK, add the correct file to Byteex, remove the hold, then SFA.")
